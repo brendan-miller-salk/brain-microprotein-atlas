@@ -1,0 +1,17 @@
+column,meaning
+gene_id,Master gene_id (join key; one row per unreviewed Salk/TrEMBL entry with MS peptides in the flag table)
+gene_name,Master gene name
+sequence,Entry protein sequence (the dashboard ignores a row if it no longer matches the master)
+n_peptides,Distinct detected peptides of the entry
+n_unique_before,Peptides the flag table calls unique; only these are tested here
+n_oxidation_mimic,"Of those, peptides with an oxidation-like twin: one residue equals another protein's residue + O (+15.995 Da; A→S, F→Y)"
+n_methylation_mimic,"Of those, peptides with a methylation-like twin: one residue equals another protein's residue + CH2 (+14.016 Da; G→A, S→T, V→I/L, N→Q, D→E)"
+interpretation_before,Peptide Specificity verdict in unreviewed_microproteins_peptide_flags.csv
+interpretation,Verdict with the oxidation-/methylation-like rule added (identical to interpretation_before when no new twin)
+changed,True if interpretation differs from interpretation_before
+mimic_entry_peptide,"Entry peptide(s) with a new twin, as previous.PEPTIDE.next residue within the entry (' | ' separates peptides; same order in the next columns)"
+mimic_kind,oxidation or methylation (kind of the representative twin; oxidation is reported first)
+mimic_twin_peptide,"The other protein's peptide, as previous.PEPTIDE.next residue in that protein; with the modification on the substituted residue it has the entry peptide's mass and b/y ions"
+mimic_differences,"Residue differences entry→twin, e.g. Y5F (Y at position 5 is F in the twin, and F + O = Y); I/L differences are listed too"
+mimic_twin_protein,"UniProt accession|gene of the protein carrying the twin, with residue positions"
+mimic_twin_trypsin,"Whether trypsin releases the twin from that protein: tryptic, semi-tryptic (one non-trypsin cut needed), non-tryptic (two)"

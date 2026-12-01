@@ -328,12 +328,19 @@ DECAY_CLASS_HELP = (
 # gene_id; Swiss-Prot microproteins are deliberately unflagged and carry 'NA'.
 PEPTIDE_FLAGS_CSV = (Path(__file__).resolve().parent.parent / "Code" / "data" /
                      "unreviewed_microproteins_peptide_flags.csv")
+# Oxidation-/methylation-like twins (Code/Peptide_specificity/peptide_mod_mimics.py):
+# a combined verdict for flag-table rows whose otherwise-unique peptides have such
+# a twin, plus the twins themselves. Applied in load_peptide_flags; optional.
+PEP_MIMICS_CSV = (Path(__file__).resolve().parent.parent / "Code" / "data" /
+                  "peptide_mod_mimics.csv")
 PEPSPEC_PARTIAL_SUFFIX = " (only some peptides; others unique)"
 # `interpretation` (partial suffix stripped) -> facet level. A verdict missing
 # here falls through to 'NA', so a new upstream verdict must be added.
 PEPSPEC_FROM_VERDICT = {
     'Supported: peptides unique to this entry': 'Unique',
     'Mostly supported: differs only by a deamidation-like mass match': 'Deamidation-only match',
+    'Ambiguous: could be an oxidized peptide of another protein': 'Oxidation-like match',
+    'Ambiguous: could be a methylated peptide of another protein': 'Methylation-like match',
     'Ambiguous: same-mass peptide in another protein; fragment ions may separate them':
         'Same-mass peptide elsewhere',
     'Ambiguous: peptide shared with another protein': 'Shared tryptic peptide',
@@ -344,10 +351,16 @@ PEPSPEC_FROM_VERDICT = {
 }
 PEPSPEC_LEVELS = list(PEPSPEC_FROM_VERDICT.values()) + ['NA']
 PEPSPEC_LEVEL_HELP = {
-    'Unique': "No other human UniProt protein contains these peptides (I = L and "
-              "same-mass rearrangements included).",
+    'Unique': "No other human UniProt protein contains these peptides (I = L, "
+              "same-mass rearrangements and oxidation-/methylation-like substitutions included).",
     'Deamidation-only match': "The peptide matches another protein only via N→D / Q→E, a "
                               "deamidation-like mass shift. Mostly supported.",
+    'Oxidation-like match': "Another protein has the peptide with one residue lighter by an "
+                            "oxidation (A where the entry has S, F where it has Y). Oxidized "
+                            "on that residue, it has the same mass and b/y ions.",
+    'Methylation-like match': "Another protein has the peptide with one residue lighter by a "
+                              "methylation (G/S/V/N/D where the entry has A/T/I-L/Q/E). "
+                              "Methylated on that residue, it has the same mass and b/y ions.",
     'Same-mass peptide elsewhere': "Another protein has a same-mass rearrangement of the "
                                    "peptide (e.g. QLLFPIVR vs QLLPFLVR); b/y fragment ions "
                                    "may separate them.",
@@ -418,7 +431,7 @@ COLUMN_DESCRIPTIONS = {
     'ShortStop Score': 'ShortStop ML confidence score (0–1).',
     'Annotation Method': 'How the microprotein was annotated: MS (mass-spec detected) or RiboCode-ShortStop (translation evidence without MS detection).',
     'Spectra Quality': 'Best PROSIT spectral-match confidence tier (from the master Confidence column).',
-    'Peptide Specificity': "Whether this unreviewed entry's MS peptides also occur in another human UniProt protein: Unique; Deamidation-only match; Same-mass peptide elsewhere (b/y ions may separate them); Shared tryptic peptide; Possible fragment (same gene / other protein — the peptide sits inside that protein at a non-trypsin site). Non-unique means ambiguous by peptide specificity alone, not disproved. '(partial)' = only some peptides match. NA = Swiss-Prot, not assessed.",
+    'Peptide Specificity': "Whether this unreviewed entry's MS peptides also occur in another human UniProt protein: Unique; Deamidation-only match; Oxidation-like / Methylation-like match (another protein's peptide carrying that modification has the same mass and b/y ions); Same-mass peptide elsewhere (b/y ions may separate them); Shared tryptic peptide; Possible fragment (same gene / other protein — the peptide sits inside that protein at a non-trypsin site). Non-unique means ambiguous by peptide specificity alone, not disproved. '(partial)' = only some peptides match. NA = Swiss-Prot, not assessed.",
     'Nt-Acetylated': 'At least one tryptic peptide carries an N-terminal acetyl mark — direct evidence that this is a genuine protein N-terminus.',
     'Nt-Acetyl Peptides': 'Tryptic peptide sequence(s) observed with an N-terminal acetyl mark.',
     'Peptides on Annotated CDS': ('Detected tryptic peptides with ≥1 nt on an annotated same-strand CDS (GENCODE '
@@ -1892,14 +1905,68 @@ def load_decay_classes(_tsv_path=str(DECAY_CLASS_TSV)):
             if r.category in DECAY_CLASS_FROM_CATEGORY}
 
 
+def _apply_mod_mimics(f, mimic_path):
+    """Overlay peptide_mod_mimics.csv on the flag table.
+
+    For each row the mimic table changed -- and only where its sequence and its
+    prior verdict still equal this flag table's -- take its combined verdict,
+    append its twins to the twin columns, add the twin genes to
+    matching_protein and recompute peptides_with_this_match. Every other row is
+    returned untouched; a missing or unreadable file changes nothing.
+    """
+    p = Path(mimic_path)
+    if not p.exists():
+        return f
+    try:
+        mm = pd.read_csv(p, dtype=str, keep_default_na=False)
+    except Exception:
+        return f
+    mm = mm[mm['changed'].str.lower().eq('true')]
+    pos = pd.Series(f.index, index=f['gene_id'])
+    mm = mm[mm['gene_id'].isin(pos.index)]
+    if mm.empty:
+        return f
+    f = f.copy()
+    twin_cols = {'matched_entry_peptide': 'mimic_entry_peptide',
+                 'twin_peptide': 'mimic_twin_peptide',
+                 'differences': 'mimic_differences',
+                 'twin_peptide_protein': 'mimic_twin_protein',
+                 'twin_peptide_trypsin': 'mimic_twin_trypsin'}
+    for c in ['interpretation', 'matching_protein', 'peptides_with_this_match', *twin_cols]:
+        f[c] = f[c].astype(object)
+
+    def _txt(v):
+        return '' if pd.isna(v) else str(v).strip()
+
+    for r in mm.itertuples(index=False):
+        i = pos[r.gene_id]
+        if (_txt(f.at[i, 'sequence']) != r.sequence
+                or _txt(f.at[i, 'interpretation']) != r.interpretation_before):
+            continue  # stale mimic row: leave the flag-table verdict
+        f.at[i, 'interpretation'] = r.interpretation
+        for c, mc in twin_cols.items():
+            old = _txt(f.at[i, c])
+            f.at[i, c] = f"{old} | {getattr(r, mc)}" if old else getattr(r, mc)
+        genes = [g for g in _txt(f.at[i, 'matching_protein']).split(';') if g]
+        for t in r.mimic_twin_protein.split(' | '):
+            g = t.split(':')[0].split('|')[-1]
+            if g and g not in genes:
+                genes.append(g)
+        f.at[i, 'matching_protein'] = ';'.join(genes)
+        f.at[i, 'peptides_with_this_match'] = (
+            'some' if r.interpretation.endswith(PEPSPEC_PARTIAL_SUFFIX) else 'all')
+    return f
+
+
 @st.cache_data(show_spinner=False)
-def load_peptide_flags(_csv_path=str(PEPTIDE_FLAGS_CSV)):
+def load_peptide_flags(_csv_path=str(PEPTIDE_FLAGS_CSV), _mimic_path=str(PEP_MIMICS_CSV)):
     """Peptide-specificity flags keyed on master gene_id (one row per Salk/TrEMBL entry).
 
     Returns gene_id, the flag table's own `sequence` (as `_pepspec_seq`, for a
     join check), `Peptide_Specificity` (facet level), `PepSpec_Partial` (only
     some peptides match) and the PEPSPEC_COLS columns -- or None if the file
-    is unavailable, so the facet degrades to all-'NA'.
+    is unavailable, so the facet degrades to all-'NA'. Rows changed by the
+    oxidation-/methylation-like rule (PEP_MIMICS_CSV) are overlaid first.
     """
     p = Path(_csv_path)
     if not p.exists():
@@ -1908,6 +1975,7 @@ def load_peptide_flags(_csv_path=str(PEPTIDE_FLAGS_CSV)):
         f = pd.read_csv(p, usecols=['gene_id', 'sequence', *PEPSPEC_COLS])
     except Exception:
         return None
+    f = _apply_mod_mimics(f, _mimic_path)
     verdict = f['interpretation'].astype(str)
     f['PepSpec_Partial'] = verdict.str.endswith(PEPSPEC_PARTIAL_SUFFIX)
     f['Peptide_Specificity'] = (
@@ -3051,6 +3119,8 @@ def _source_csv_paths():
         PROSIT_CANDIDATES_CSV,
         # Peptide-specificity flags (Peptide Specificity facet + entry table).
         PEPTIDE_FLAGS_CSV,
+        # Oxidation-/methylation-like twins overlaid on those flags.
+        PEP_MIMICS_CSV,
         # Per-sequence P-site frame stats (read in _derive_rp3).
         PSITE_FRAME_CSV,
         # Flanking Ribo-seq P-sites (Flanking Ribo-seq facet + entry section).
@@ -5766,7 +5836,8 @@ def _sec_proteomics(row, ctx):
         st.caption(
             "Peptides are written previous.PEPTIDE.next (^ = protein start, $ = end). Differences "
             "read entry→twin: 'none' = letter-identical, I3L = I at position 3 is L in the twin "
-            "(same mass). The atlas search was fully tryptic, so a twin that trypsin would not "
+            "(same mass). For an oxidation- or methylation-like match, Y5F means the twin has F "
+            "where the entry has Y, and F + O = Y. The atlas search was fully tryptic, so a twin that trypsin would not "
             "release was never considered for that protein — the entry's own start/stop supplied "
             "the tryptic end. 'Ambiguous' means unsupported by peptide specificity alone, not "
             "disproved."

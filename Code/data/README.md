@@ -46,6 +46,8 @@ as the `R_TEMPLATE` string, for the R-based modules.
 | `psite_frame_counts_per_orf.tsv` | 15 M | `RP3_analysis/Psite_frame_mapping.py`, `RP3_analysis/smorf_host_cds_density.py`; P-site counts per codon position for every GTF CDS (made by `RP3_analysis/psite_frame_counts_per_orf.py`) |
 | `unreviewed_microproteins_peptide_flags.csv` | 1.3 M | `Results/microproteins_dashboard.py` (Peptide Specificity facet, column, entry table); made by `Peptide_specificity/` |
 | `peptide_flags_data_dictionary.csv` | 2 K | column definitions for the above |
+| `peptide_mod_mimics.csv` | 0.8 M | `Results/microproteins_dashboard.py` (overlaid on the flag table: Oxidation-like / Methylation-like match levels and their twins); made by `Peptide_specificity/peptide_mod_mimics.py` |
+| `peptide_mod_mimics_data_dictionary.csv` | 2 K | column definitions for `peptide_mod_mimics.csv` |
 | `peptide_cds_overlap.csv` | 0.2 M | `Results/microproteins_dashboard.py` (Peptides on Annotated CDS facet, Proteomics columns); per Salk smORF, how many detected peptides lie on an annotated same-strand CDS in any frame; made by `Peptide_specificity/peptide_cds_overlap.py` from `browser_tracks/smorf_psm_genomic.bed` and `smorf_flank_structure.csv` |
 | `peptide_cds_overlap_data_dictionary.csv` | 1 K | column definitions for `peptide_cds_overlap.csv` |
 | `smorf_flank_psites.csv` | 1.3 M | `Results/microproteins_dashboard.py` (Flanking Ribo-seq facet, columns, entry section); made by `RP3_analysis/smorf_flank_psites.py` |
